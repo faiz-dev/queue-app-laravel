@@ -1,0 +1,63 @@
+name: Deploy to Server
+
+on:
+  push:
+    branches: [main]
+
+env:
+  DEPLOY_PATH: ~/antrian-admin
+
+jobs:
+  deploy:
+    name: Deploy via SSH
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy to server
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ secrets.SSH_PORT }}
+          script: |
+            set -e
+
+            # Clone or pull the repository
+            if [ ! -d "${{ env.DEPLOY_PATH }}" ]; then
+              echo "📥 Cloning repository..."
+              git clone ${{ github.server_url }}/${{ github.repository }}.git ${{ env.DEPLOY_PATH }}
+            else
+              echo "📥 Pulling latest changes..."
+              cd ${{ env.DEPLOY_PATH }}
+              git fetch origin main
+              git reset --hard origin/main
+            fi
+
+            cd ${{ env.DEPLOY_PATH }}
+
+            # Create .env from template and inject secrets
+            echo "⚙️ Setting up environment..."
+            cp .env.docker .env
+            sed -i "s|^APP_KEY=.*|APP_KEY=${{ secrets.APP_KEY }}|" .env
+            sed -i "s|^DB_PASSWORD=.*|DB_PASSWORD=${{ secrets.DB_PASSWORD }}|" .env
+            sed -i "s|^DB_ROOT_PASSWORD=.*|DB_ROOT_PASSWORD=${{ secrets.DB_ROOT_PASSWORD }}|" .env
+            sed -i "s|^APP_URL=.*|APP_URL=${{ secrets.APP_URL }}|" .env
+
+            # Build and deploy with Docker Compose
+            echo "🐳 Building and deploying..."
+            docker compose down
+            docker compose up -d --build
+
+            # Wait for app container to be ready
+            echo "⏳ Waiting for app to be ready..."
+            sleep 10
+
+            # Run post-deploy commands
+            echo "🔧 Running post-deploy tasks..."
+            docker compose exec -T app php artisan migrate --force
+            docker compose exec -T app php artisan config:cache
+            docker compose exec -T app php artisan route:cache
+            docker compose exec -T app php artisan view:cache
+
+            echo "✅ Deployment complete!"

@@ -1,0 +1,80 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: antrian-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - app-storage:/var/www/html/storage
+      - app-public:/var/www/html/public
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - antrian-network
+
+  mysql:
+    image: mysql:8.0
+    container_name: antrian-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_DATABASE:-antrian_admin}
+      MYSQL_USER: ${DB_USERNAME:-antrian}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - antrian-network
+
+  nginx:
+    image: nginx:alpine
+    container_name: antrian-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - app-public:/var/www/html/public:ro
+    depends_on:
+      - app
+    networks:
+      - antrian-network
+
+  queue-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: antrian-queue
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - app-storage:/var/www/html/storage
+    depends_on:
+      mysql:
+        condition: service_healthy
+    command: ["php", "artisan", "queue:work", "--sleep=3", "--tries=3", "--max-time=3600"]
+    networks:
+      - antrian-network
+
+volumes:
+  mysql-data:
+    driver: local
+  app-storage:
+    driver: local
+  app-public:
+    driver: local
+
+networks:
+  antrian-network:
+    driver: bridge
